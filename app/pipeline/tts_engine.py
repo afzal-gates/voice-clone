@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import subprocess
 from pathlib import Path
 from typing import Optional
 
@@ -47,7 +48,8 @@ except Exception:
 MODEL_QWEN = "qwen3-tts"
 MODEL_MMS = "mms-tts-ben"
 MODEL_INDICF5 = "indicf5"
-AVAILABLE_MODELS = [MODEL_QWEN, MODEL_MMS, MODEL_INDICF5]
+MODEL_BANGLABOX = "banglabox"
+AVAILABLE_MODELS = [MODEL_QWEN, MODEL_MMS, MODEL_INDICF5, MODEL_BANGLABOX]
 
 
 class TTSEngine:
@@ -63,6 +65,7 @@ class TTSEngine:
         self._mms_tokenizer: object | None = None
         self._indicf5_model: object | None = None
         self._indicf5_vocoder: object | None = None
+        self._banglabox: object | None = None
         self._device: str = "cuda" if torch.cuda.is_available() else "cpu"
         logger.debug(
             "TTSEngine created (device=%s, qwen=%s, mms=%s, indicf5=%s)",
@@ -249,6 +252,10 @@ class TTSEngine:
             model_cfg = dict(
                 dim=1024, depth=22, heads=16, ff_mult=2,
                 text_dim=512, conv_layers=4,
+                # IndicF5 was trained on the original F5-TTS code, which had
+                # no padding mask in the text embedding (pip f5-tts >= 1.0
+                # defaults this to True and degrades output).
+                text_mask_padding=False,
             )
             cfm_model = CFM(
                 transformer=DiT(
@@ -280,11 +287,25 @@ class TTSEngine:
                 if clean.startswith("vocoder."):
                     voc_state[clean[len("vocoder."):]] = val
                 else:
+                    if clean.startswith("ema_model."):
+                        clean = clean[len("ema_model."):]
                     dit_state[clean] = val
 
             # 5. Load weights into the models
-            cfm_model.load_state_dict(dit_state, strict=False)
+            _res = cfm_model.load_state_dict(dit_state, strict=False)
+            if _res.missing_keys:
+                raise RuntimeError(
+                    f"IndicF5 DiT weights failed to load: "
+                    f"{len(_res.missing_keys)} missing keys, e.g. {_res.missing_keys[:3]}"
+                )
             cfm_model = cfm_model.eval()
+
+            # pip f5-tts >= 1.0 defaults to EPSS timesteps, which skips the
+            # sway-sampling schedule IndicF5 expects at 32 steps.
+            _orig_sample = cfm_model.sample
+            cfm_model.sample = lambda *a, **k: _orig_sample(
+                *a, **{**k, "use_epss": False}
+            )
             self._indicf5_model = cfm_model
 
             if voc_state:
@@ -405,6 +426,53 @@ class TTSEngine:
             audio_np = audio_np.T                     # (channels, samples)
         return torch.from_numpy(audio_np), sr
 
+    def _transcribe_reference(self, wav_path: str) -> str:
+        """Transcript of a reference clip via faster-whisper (no torchcodec needed).
+
+        f5_tts would otherwise run a transformers ASR pipeline on the file
+        path, and that pipeline decodes audio through torchcodec, which cannot
+        load without FFmpeg shared DLLs on Windows.
+        """
+        try:
+            from app.pipeline.transcriber import SpeechTranscriber  # noqa: WPS433
+
+            transcriber = getattr(self, "_ref_transcriber", None)
+            if transcriber is None:
+                transcriber = SpeechTranscriber()
+                self._ref_transcriber = transcriber
+            transcriber._ensure_model()
+            segments, _info = transcriber._model.transcribe(wav_path, beam_size=5)
+            text = " ".join(seg.text.strip() for seg in segments).strip()
+            logger.info("Reference transcript (faster-whisper): %.80s", text)
+            return text
+        except Exception as exc:  # pragma: no cover - best effort
+            logger.warning("Reference transcription failed: %s", exc)
+            return ""
+
+    @staticmethod
+    def _f5_transcribe_sf(ref_audio, language=None):
+        """Replacement for ``f5_tts.infer.utils_infer.transcribe``.
+
+        Feeds decoded samples to the ASR pipeline instead of a file path, so
+        transformers never imports torchcodec.
+        """
+        from f5_tts.infer import utils_infer as u  # noqa: WPS433
+
+        if u.asr_pipe is None:
+            u.initialize_asr_pipeline(device=u.device)
+        audio_np, sr = sf.read(str(ref_audio), dtype="float32")
+        if audio_np.ndim > 1:
+            audio_np = audio_np.mean(axis=1)
+        generate_kwargs = {"task": "transcribe", "language": language} if language else {"task": "transcribe"}
+        result = u.asr_pipe(
+            {"raw": audio_np, "sampling_rate": sr},
+            chunk_length_s=30,
+            batch_size=128,
+            generate_kwargs=generate_kwargs,
+            return_timestamps=False,
+        )
+        return result["text"].strip()
+
     def _synthesize_indicf5(
         self,
         text: str,
@@ -434,16 +502,45 @@ class TTSEngine:
 
         logger.info("IndicF5 synthesizing %d chars with ref=%s", len(text), ref_audio_path)
 
-        # Preprocess reference audio and text
-        ref_audio, ref_text_processed = preprocess_ref_audio_text(
-            ref_audio_path, ref_text or "",
-        )
+        # f5_tts asks pydub/ffprobe to inspect compressed reference files.
+        # Convert them to WAV with the bundled FFmpeg first; WAV decoding does
+        # not require the separately distributed ffprobe executable.
+        ref_path = Path(ref_audio_path)
+        if ref_path.suffix.lower() != ".wav":
+            wav_ref_path = ref_path.with_name(f"{ref_path.stem}.indicf5.wav")
+            subprocess.run(
+                [
+                    _ffmpeg_exe,
+                    "-y",
+                    "-i",
+                    str(ref_path),
+                    "-ac",
+                    "1",
+                    "-ar",
+                    "24000",
+                    str(wav_ref_path),
+                ],
+                check=True,
+                capture_output=True,
+            )
+            ref_audio_path = str(wav_ref_path)
 
-        # Monkeypatch torchaudio.load so f5_tts uses soundfile
-        # instead of torchcodec (which needs FFmpeg shared libraries).
+        # Monkeypatch before preprocessing because both preprocessing and
+        # inference call torchaudio.load. TorchCodec cannot load against this
+        # environment's PyTorch/FFmpeg combination on Windows.
+        from f5_tts.infer import utils_infer as _u  # noqa: WPS433
+
+        if not (ref_text or "").strip():
+            ref_text = self._transcribe_reference(ref_audio_path)
+
         _orig_load = torchaudio.load
+        _orig_transcribe = _u.transcribe
         torchaudio.load = self._torchaudio_load_sf
+        _u.transcribe = self._f5_transcribe_sf  # only reached if the transcript is still empty
         try:
+            ref_audio, ref_text_processed = preprocess_ref_audio_text(
+                ref_audio_path, ref_text or "",
+            )
             audio, sr, _ = infer_process(
                 ref_audio,
                 ref_text_processed,
@@ -456,11 +553,28 @@ class TTSEngine:
             )
         finally:
             torchaudio.load = _orig_load
+            _u.transcribe = _orig_transcribe
 
         if isinstance(audio, torch.Tensor):
             audio = audio.cpu().float().numpy()
 
         return np.asarray(audio, dtype=np.float32).squeeze(), sr
+
+    # ------------------------------------------------------------------
+    # Core synthesis — BanglaBox (synchronous, run on thread)
+    # ------------------------------------------------------------------
+
+    def _synthesize_banglabox(
+        self,
+        text: str,
+        ref_audio_path: Optional[str] = None,
+    ) -> tuple[np.ndarray, int]:
+        """Synchronous TTS inference via BanglaBox (Bangla Chatterbox + LoRA)."""
+        if self._banglabox is None:
+            from app.pipeline.banglabox_engine import BanglaBoxEngine  # noqa: WPS433
+
+            self._banglabox = BanglaBoxEngine()
+        return self._banglabox.synthesize(text, ref_audio_path)
 
     # ------------------------------------------------------------------
     # Language detection
@@ -559,7 +673,7 @@ class TTSEngine:
             pitch: Pitch adjustment multiplier (0.5-2.0).
             language: Explicit language (e.g. "English", "Bengali").
             tts_model: Model to use — ``"qwen3-tts"``, ``"mms-tts-ben"``,
-                       or ``"indicf5"``.
+                       ``"indicf5"`` or ``"banglabox"``.
             ref_text: Transcript of the reference audio (used by IndicF5
                       and optionally by Qwen3-TTS).
 
@@ -582,6 +696,11 @@ class TTSEngine:
                 logger.info("Using reference audio for IndicF5: %s", reference_audio.name)
             audio, sr = await asyncio.to_thread(
                 self._synthesize_indicf5, text, ref_path_str, ref_text
+            )
+        elif tts_model == MODEL_BANGLABOX:
+            # BanglaBox — Bangla zero-shot voice cloning (no transcript needed)
+            audio, sr = await asyncio.to_thread(
+                self._synthesize_banglabox, text, ref_path_str
             )
         else:
             # Qwen3-TTS — supports voice cloning

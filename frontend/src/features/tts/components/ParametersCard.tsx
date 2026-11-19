@@ -38,6 +38,9 @@ export const ParametersCard: React.FC<ParametersCardProps> = ({
     }
   };
 
+  const fillStyle = (value: number, min = 0.5, max = 2.0) =>
+    ({ '--fill': `${((value - min) / (max - min)) * 100}%` }) as React.CSSProperties;
+
   const handleRemoveFile = () => {
     setFileName('');
     onReferenceAudioChange(undefined);
@@ -60,14 +63,16 @@ export const ParametersCard: React.FC<ParametersCardProps> = ({
             type="range"
             min="0.5"
             max="2.0"
-            step="0.1"
+            step="0.05"
             value={parameters.speed}
             onChange={(e) => onSpeedChange(parseFloat(e.target.value))}
             className="parameters-card__slider"
+            style={fillStyle(parameters.speed)}
+            aria-label="Speed"
           />
           <div className="parameters-card__slider-labels">
             <span>0.5x</span>
-            <span>1.0x</span>
+            <span className="parameters-card__slider-mid" style={{ left: `${((1 - 0.5) / 1.5) * 100}%` }}>1.0x</span>
             <span>2.0x</span>
           </div>
         </div>
@@ -82,14 +87,16 @@ export const ParametersCard: React.FC<ParametersCardProps> = ({
             type="range"
             min="0.5"
             max="2.0"
-            step="0.1"
+            step="0.05"
             value={parameters.pitch}
             onChange={(e) => onPitchChange(parseFloat(e.target.value))}
             className="parameters-card__slider"
+            style={fillStyle(parameters.pitch)}
+            aria-label="Pitch"
           />
           <div className="parameters-card__slider-labels">
             <span>0.5x</span>
-            <span>1.0x</span>
+            <span className="parameters-card__slider-mid" style={{ left: `${((1 - 0.5) / 1.5) * 100}%` }}>1.0x</span>
             <span>2.0x</span>
           </div>
         </div>

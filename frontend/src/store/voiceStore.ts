@@ -10,8 +10,9 @@ import {
   getVoicePreviewUrl,
   deleteVoice as deleteVoiceAPI,
   uploadVoice as uploadVoiceAPI,
+  updateVoice as updateVoiceAPI,
 } from '@/services/tts.service';
-import type { VoiceProfile } from '@/types/tts.types';
+import type { VoiceProfile, VoiceUpdate } from '@/types/tts.types';
 
 interface VoiceStore {
   // State
@@ -28,6 +29,7 @@ interface VoiceStore {
   playPreview: (voiceId: string) => void;
   stopPreview: () => void;
   uploadVoice: (audioFile: File, name: string, description?: string) => Promise<VoiceProfile>;
+  updateVoice: (voiceId: string, updates: VoiceUpdate) => Promise<VoiceProfile>;
   deleteVoice: (voiceId: string) => Promise<void>;
 }
 
@@ -112,8 +114,34 @@ export const useVoiceStore = create<VoiceStore>((set, get) => ({
     }
   },
 
+  updateVoice: async (voiceId, updates) => {
+    try {
+      const updated = await updateVoiceAPI(voiceId, updates);
+
+      // Stop preview if the edited voice's audio is currently playing
+      const { playingVoiceId } = get();
+      if (updates.audioFile && playingVoiceId === voiceId) {
+        get().stopPreview();
+      }
+
+      const { voices } = get();
+      set({ voices: voices.map((v) => (v.id === voiceId ? updated : v)) });
+
+      return updated;
+    } catch (err) {
+      const errorMessage = err instanceof Error ? err.message : 'Failed to update voice';
+      set({ error: errorMessage });
+      throw err;
+    }
+  },
+
   deleteVoice: async (voiceId) => {
     try {
+      // Stop preview if the deleted voice is currently playing
+      if (get().playingVoiceId === voiceId) {
+        get().stopPreview();
+      }
+
       await deleteVoiceAPI(voiceId);
 
       // Remove from store

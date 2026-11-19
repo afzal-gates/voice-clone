@@ -4,8 +4,12 @@
  * Centralized configuration for API base URLs and endpoints
  */
 
-export const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || 'http://localhost:8000';
-export const WS_BASE_URL = import.meta.env.VITE_WS_BASE_URL || 'ws://localhost:8000';
+// Same-origin defaults work in production and through Vite's development proxy.
+// Environment variables can still target a separate backend when needed.
+export const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || '';
+export const WS_BASE_URL =
+  import.meta.env.VITE_WS_BASE_URL ||
+  `${window.location.protocol === 'https:' ? 'wss:' : 'ws:'}//${window.location.host}`;
 
 /**
  * API Endpoints
@@ -29,6 +33,7 @@ export const API_ENDPOINTS = {
   getVoices: '/api/voices',
   getVoice: (id: string) => `/api/voices/${id}`,
   createVoice: '/api/voices',
+  updateVoice: (id: string) => `/api/voices/${id}`,
   deleteVoice: (id: string) => `/api/voices/${id}`,
   getVoiceAudio: (id: string) => `/api/voices/${id}/audio`,
   createVoiceFromJob: (id: string) => `/api/voices/from-job/${id}`,

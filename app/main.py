@@ -201,6 +201,7 @@ def _job_to_detail(job: object) -> dict:
         "created_at": job.created_at,
         "updated_at": getattr(job, 'updated_at', job.created_at),
         "output_file": job.output_file,
+        "metadata": getattr(job, "metadata", None),
     }
 
 
@@ -267,7 +268,7 @@ async def update_settings(
 @app.get("/api/tts-models")
 async def list_tts_models() -> list[dict]:
     """Return the available TTS models with metadata."""
-    from app.pipeline.tts_engine import MODEL_QWEN, MODEL_MMS, MODEL_INDICF5
+    from app.pipeline.tts_engine import MODEL_QWEN, MODEL_MMS, MODEL_INDICF5, MODEL_BANGLABOX
 
     return [
         {
@@ -296,6 +297,16 @@ async def list_tts_models() -> list[dict]:
                 "Assamese", "Bengali", "Gujarati", "Hindi", "Kannada",
                 "Malayalam", "Marathi", "Odia", "Punjabi", "Tamil", "Telugu",
             ],
+        },
+        {
+            "id": MODEL_BANGLABOX,
+            "name": "BanglaBox",
+            "description": (
+                "Bangla zero-shot voice cloning (fine-tuned Chatterbox). "
+                "Needs a 3-10 s reference clip; no transcript required"
+            ),
+            "supports_cloning": True,
+            "languages": ["Bengali"],
         },
     ]
 
@@ -571,6 +582,7 @@ async def text_to_speech(
     speed: float = Form(default=1.0),
     pitch: float = Form(default=1.0),
     ref_text: str | None = Form(default=None),
+    title: str | None = Form(default=None),
 ) -> TTSResponse:
     """Synthesise speech from text with optional voice cloning.
 
@@ -586,11 +598,13 @@ async def text_to_speech(
         language:        Language for synthesis (e.g. "English", "Bengali").
                          ``None`` for auto-detection from text.
         tts_model:       TTS model to use (``qwen3-tts``, ``mms-tts-ben``,
-                         or ``indicf5``).  ``None`` defaults to ``qwen3-tts``.
+                         ``indicf5`` or ``banglabox``).  ``None`` defaults to ``qwen3-tts``.
         speed:           Playback speed multiplier (0.5 -- 2.0).
         pitch:           Pitch shift multiplier (0.5 -- 2.0).
         ref_text:        Transcript of the reference audio (recommended for
                          IndicF5, optional for Qwen3-TTS).
+        title:           Optional human-readable title for the generation.
+                         Shown as the job's "Original File" in the UI.
 
     Raises:
         HTTPException: 400 on invalid parameters, 404 if voice_id not found.
@@ -607,7 +621,8 @@ async def text_to_speech(
             status_code=400, detail="Pitch must be between 0.5 and 2.0."
         )
 
-    job = job_manager.create_job(InputType.TEXT, "tts_request")
+    clean_title = (title or "").strip()[:100]
+    job = job_manager.create_job(InputType.TEXT, clean_title or "tts_request")
     job_dir = job_manager.get_job_dir(job.job_id)
 
     ref_path: Path | None = None
@@ -623,7 +638,9 @@ async def text_to_speech(
         await _save_upload(reference_audio, ref_path)
 
     # Normalize model name
-    from app.pipeline.tts_engine import MODEL_QWEN, MODEL_MMS, MODEL_INDICF5, AVAILABLE_MODELS
+    from app.pipeline.tts_engine import (
+        MODEL_QWEN, MODEL_MMS, MODEL_INDICF5, MODEL_BANGLABOX, AVAILABLE_MODELS,
+    )
 
     resolved_model = tts_model if tts_model in AVAILABLE_MODELS else MODEL_QWEN
 
@@ -645,6 +662,34 @@ async def text_to_speech(
                 "Please upload a reference audio file or select a saved voice."
             ),
         )
+    if resolved_model == MODEL_BANGLABOX and ref_path is None:
+        raise HTTPException(
+            status_code=400,
+            detail=(
+                "BanglaBox requires a reference voice (3-10 s of clear speech). "
+                "Please upload a reference audio file or select a saved voice."
+            ),
+        )
+
+    # Record which model and reference voice produced this job
+    model_names = {m["id"]: m["name"] for m in await list_tts_models()}
+    if voice_id:
+        _profile = voice_manager.get_voice(voice_id)
+        reference_voice_name = _profile.name if _profile else voice_id
+    elif ref_path is not None:
+        reference_voice_name = ref_path.name
+    else:
+        reference_voice_name = None
+    job_manager.update_job(
+        job.job_id,
+        metadata={
+            "title": clean_title or None,
+            "tts_model": resolved_model,
+            "tts_model_name": model_names.get(resolved_model, resolved_model),
+            "reference_voice_name": reference_voice_name,
+            "reference_voice_id": voice_id,
+        },
+    )
 
     logger.info(
         "TTS request: job=%s text_len=%d speed=%.1f pitch=%.1f ref=%s model=%s",
@@ -680,6 +725,23 @@ async def text_to_speech(
         status=job.status.value,
         output_file=None,
     )
+
+
+@app.get("/api/tts/{job_id}")
+async def get_tts_status(job_id: str) -> dict:
+    """Return TTS job status for polling (output_file is a download URL)."""
+    job = job_manager.get_job(job_id)
+    if job is None:
+        raise HTTPException(status_code=404, detail=f"Job not found: {job_id}")
+    done = job.status == JobStatus.COMPLETED and bool(job.output_file)
+    return {
+        "job_id": job.job_id,
+        "status": job.status.value,
+        "output_file": f"/api/jobs/{job.job_id}/download?format=wav" if done else None,
+        "error": job.error,
+        "title": job.input_filename if job.input_filename != "tts_request" else None,
+        "metadata": getattr(job, "metadata", None),
+    }
 
 
 # -- Music Generation ------------------------------------------------------
@@ -1588,6 +1650,71 @@ async def get_voice_profile(voice_id: str) -> VoiceProfileResponse:
     return VoiceProfileResponse(**voice.model_dump())
 
 
+@app.patch("/api/voices/{voice_id}", response_model=VoiceProfileResponse)
+async def update_voice_profile(
+    voice_id: str,
+    name: str | None = Form(default=None),
+    description: str | None = Form(default=None),
+    audio: UploadFile | None = File(default=None),
+) -> VoiceProfileResponse:
+    """Update a voice profile's name, description and/or reference audio.
+
+    All fields are optional; only supplied fields are changed. When a new
+    audio file is provided it replaces the previous reference audio on disk.
+    """
+    voice = voice_manager.get_voice(voice_id)
+    if voice is None:
+        raise HTTPException(status_code=404, detail=f"Voice profile not found: {voice_id}")
+
+    updates: dict = {}
+    if name is not None:
+        name = name.strip()
+        if not name:
+            raise HTTPException(status_code=400, detail="Voice name cannot be empty.")
+        updates["name"] = name
+    if description is not None:
+        updates["description"] = description.strip()
+
+    if audio is not None and audio.filename:
+        suffix = Path(audio.filename).suffix.lower()
+        if suffix not in _AUDIO_EXTENSIONS:
+            raise HTTPException(
+                status_code=400,
+                detail=f"Unsupported audio format '{suffix}'. Allowed: {sorted(_AUDIO_EXTENSIONS)}",
+            )
+
+        voice_dir = voice_manager.get_voice_dir(voice_id)
+        new_filename = Path(audio.filename).name
+        dest_path = voice_dir / new_filename
+        await _save_upload(audio, dest_path)
+
+        # Remove the previous audio file if it was replaced by a different name.
+        if voice.audio_filename and voice.audio_filename != new_filename:
+            old_path = voice_dir / voice.audio_filename
+            if old_path.exists():
+                try:
+                    old_path.unlink()
+                except OSError:
+                    logger.warning("Could not remove old audio %s", old_path)
+
+        import soundfile as sf
+
+        updates["audio_filename"] = new_filename
+        try:
+            info = sf.info(str(dest_path))
+            updates["sample_rate"] = info.samplerate
+            updates["duration"] = info.duration
+        except Exception:
+            updates["sample_rate"] = None
+            updates["duration"] = None
+
+    if updates:
+        voice = voice_manager.update_voice(voice_id, **updates)
+        logger.info("Voice profile updated: id=%s fields=%s", voice_id, sorted(updates))
+
+    return VoiceProfileResponse(**voice.model_dump())
+
+
 @app.delete("/api/voices/{voice_id}")
 async def delete_voice_profile(voice_id: str) -> dict:
     """Delete a voice profile and its audio file from disk."""
@@ -1768,7 +1895,7 @@ async def voice_changer_ws(websocket: WebSocket) -> None:
 
                 # Synthesize with the selected TTS model
                 from app.pipeline.tts_engine import (  # noqa: WPS433
-                    MODEL_QWEN, MODEL_MMS, MODEL_INDICF5,
+                    MODEL_QWEN, MODEL_MMS, MODEL_INDICF5, MODEL_BANGLABOX,
                 )
 
                 tts = orchestrator.tts_engine
@@ -1781,6 +1908,10 @@ async def voice_changer_ws(websocket: WebSocket) -> None:
                 elif tts_model == MODEL_INDICF5:
                     synth, synth_sr = await asyncio.to_thread(
                         tts._synthesize_indicf5, text, ref_str, ref_text,
+                    )
+                elif tts_model == MODEL_BANGLABOX:
+                    synth, synth_sr = await asyncio.to_thread(
+                        tts._synthesize_banglabox, text, ref_str,
                     )
                 else:
                     synth, synth_sr = await asyncio.to_thread(

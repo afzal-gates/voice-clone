@@ -20,6 +20,7 @@ import './tts.styles.css';
 export const TTS: React.FC = () => {
   const {
     text,
+    title,
     selectedModel,
     selectedVoiceId,
     models,
@@ -29,6 +30,7 @@ export const TTS: React.FC = () => {
     error,
     result,
     setText,
+    setTitle,
     setModel,
     setVoice,
     setSpeed,
@@ -73,7 +75,12 @@ export const TTS: React.FC = () => {
       <div className="tts-feature__container">
         {/* Text Input Section */}
         <section className="tts-feature__section">
-          <TextInputCard value={text} onChange={setText} />
+          <TextInputCard
+            value={text}
+            onChange={setText}
+            title={title}
+            onTitleChange={setTitle}
+          />
         </section>
 
         {/* Model Selection */}
@@ -122,45 +129,43 @@ export const TTS: React.FC = () => {
           </section>
         )}
 
-        {/* Generate Button */}
-        {!result && (
-          <section className="tts-feature__section tts-feature__actions">
-            <Button
-              variant="primary"
-              size="lg"
-              onClick={handleGenerate}
-              disabled={!canGenerate}
-              className="tts-feature__generate-btn"
-            >
-              {isGenerating ? (
-                <>
-                  <div className="spinner spinner--sm" />
-                  Generating...
-                </>
-              ) : (
-                <>
-                  <svg width="20" height="20" viewBox="0 0 24 24" fill="none">
-                    <path
-                      d="M12 2a3 3 0 00-3 3v7a3 3 0 006 0V5a3 3 0 00-3-3z"
-                      stroke="currentColor"
-                      strokeWidth="2"
-                      strokeLinecap="round"
-                      strokeLinejoin="round"
-                    />
-                    <path
-                      d="M19 10v2a7 7 0 01-14 0v-2M12 19v3"
-                      stroke="currentColor"
-                      strokeWidth="2"
-                      strokeLinecap="round"
-                      strokeLinejoin="round"
-                    />
-                  </svg>
-                  Generate Speech
-                </>
-              )}
-            </Button>
-          </section>
-        )}
+        {/* Generate Button (stays visible after a result so you can regenerate) */}
+        <section className="tts-feature__section tts-feature__actions">
+          <Button
+            variant="primary"
+            size="lg"
+            onClick={handleGenerate}
+            disabled={!canGenerate}
+            className="tts-feature__generate-btn"
+          >
+            {isGenerating ? (
+              <>
+                <div className="spinner spinner--sm" />
+                Generating...
+              </>
+            ) : (
+              <>
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="none">
+                  <path
+                    d="M12 2a3 3 0 00-3 3v7a3 3 0 006 0V5a3 3 0 00-3-3z"
+                    stroke="currentColor"
+                    strokeWidth="2"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                  />
+                  <path
+                    d="M19 10v2a7 7 0 01-14 0v-2M12 19v3"
+                    stroke="currentColor"
+                    strokeWidth="2"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                  />
+                </svg>
+                Generate Speech
+              </>
+            )}
+          </Button>
+        </section>
 
         {/* Result */}
         {result && (

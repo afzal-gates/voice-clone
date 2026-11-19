@@ -4,8 +4,8 @@
  * API service for Text-to-Speech operations
  */
 
-import { apiGet, apiPost } from './api.service';
-import type { TTSRequest, TTSResponse, TTSModel, VoiceProfile } from '@/types/tts.types';
+import { apiFetch, apiGet, apiPost, apiDelete } from './api.service';
+import type { TTSRequest, TTSResponse, TTSModel, VoiceProfile, VoiceUpdate } from '@/types/tts.types';
 
 /**
  * Generate speech from text
@@ -35,6 +35,10 @@ export const generateSpeech = async (request: TTSRequest): Promise<TTSResponse> 
     formData.append('pitch', request.pitch.toString());
   }
 
+  if (request.title) {
+    formData.append('title', request.title);
+  }
+
   if (request.ref_text) {
     formData.append('ref_text', request.ref_text);
   }
@@ -61,24 +65,29 @@ export const getModels = async (): Promise<TTSModel[]> => {
 };
 
 /**
+ * Transform backend voice payload (voice_id, created_at, ...) into VoiceProfile
+ */
+const toVoiceProfile = (voice: any): VoiceProfile => ({
+  id: voice.voice_id,
+  name: voice.name,
+  description: voice.description || '',
+  duration: voice.duration,
+  category: voice.category || 'custom',
+  // Cache-bust so a replaced audio file is re-fetched by the browser
+  audioUrl: `/api/voices/${voice.voice_id}/audio?v=${Date.now()}`,
+  createdAt: voice.created_at,
+  metadata: {
+    sample_rate: voice.sample_rate,
+    description: voice.description,
+  },
+});
+
+/**
  * Get voice library
  */
 export const getVoices = async (): Promise<VoiceProfile[]> => {
   const backendVoices = await apiGet<any[]>('/api/voices');
-
-  // Transform backend response: voice_id → id, add category field
-  return backendVoices.map((voice) => ({
-    id: voice.voice_id,
-    name: voice.name,
-    duration: voice.duration,
-    category: voice.category || 'custom',
-    audioUrl: `/api/voices/${voice.voice_id}/audio`,
-    createdAt: voice.created_at,
-    metadata: {
-      sample_rate: voice.sample_rate,
-      description: voice.description,
-    },
-  }));
+  return backendVoices.map(toVoiceProfile);
 };
 
 /**
@@ -104,27 +113,40 @@ export const uploadVoice = async (
   }
 
   const response = await apiPost<any>('/api/voices', formData);
-
-  // Transform response to match VoiceProfile interface
-  return {
-    id: response.voice_id,
-    name: response.name,
-    duration: response.duration,
-    category: response.category || 'custom',
-    audioUrl: `/api/voices/${response.voice_id}/audio`,
-    createdAt: response.created_at,
-    metadata: {
-      sample_rate: response.sample_rate,
-      description: response.description,
-    },
-  };
+  return toVoiceProfile(response);
 };
 
 /**
  * Delete a voice from library
  */
 export const deleteVoice = async (voiceId: string): Promise<void> => {
-  return apiPost(`/api/voices/${voiceId}/delete`);
+  await apiDelete(`/api/voices/${voiceId}`);
+};
+
+/**
+ * Update an existing voice (name, description, and/or replacement audio)
+ */
+export const updateVoice = async (
+  voiceId: string,
+  updates: VoiceUpdate
+): Promise<VoiceProfile> => {
+  const formData = new FormData();
+  if (updates.name !== undefined) {
+    formData.append('name', updates.name);
+  }
+  if (updates.description !== undefined) {
+    formData.append('description', updates.description);
+  }
+  if (updates.audioFile) {
+    formData.append('audio', updates.audioFile);
+  }
+
+  const response = await apiFetch<any>(`/api/voices/${voiceId}`, {
+    method: 'PATCH',
+    body: formData,
+  });
+
+  return toVoiceProfile(response);
 };
 
 /**

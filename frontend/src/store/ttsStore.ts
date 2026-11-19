@@ -11,6 +11,7 @@ import type { TTSModel, TTSRequest, TTSResponse, TTSParameters } from '@/types/t
 interface TTSStore {
   // State
   text: string;
+  title: string;
   selectedModel: string | null;
   selectedVoiceId: string | null;
   models: TTSModel[];
@@ -22,6 +23,7 @@ interface TTSStore {
 
   // Actions
   setText: (text: string) => void;
+  setTitle: (title: string) => void;
   setModel: (modelId: string) => void;
   setVoice: (voiceId: string | null) => void;
   setSpeed: (speed: number) => void;
@@ -36,6 +38,7 @@ interface TTSStore {
 export const useTTSStore = create<TTSStore>((set, get) => ({
   // Initial state
   text: '',
+  title: '',
   selectedModel: null,
   selectedVoiceId: null,
   models: [],
@@ -52,6 +55,8 @@ export const useTTSStore = create<TTSStore>((set, get) => ({
 
   // Actions
   setText: (text) => set({ text }),
+
+  setTitle: (title) => set({ title }),
 
   setModel: (modelId) => set({ selectedModel: modelId }),
 
@@ -94,7 +99,7 @@ export const useTTSStore = create<TTSStore>((set, get) => ({
   },
 
   generate: async () => {
-    const { text, selectedModel, selectedVoiceId, parameters } = get();
+    const { text, title, selectedModel, selectedVoiceId, parameters } = get();
 
     // Validation
     if (!text.trim()) {
@@ -108,6 +113,7 @@ export const useTTSStore = create<TTSStore>((set, get) => ({
       // Build request
       const request: TTSRequest = {
         text: text.trim(),
+        title: title.trim() || undefined,
         tts_model: selectedModel || undefined,
         voice_id: selectedVoiceId || undefined,
         speed: parameters.speed,
@@ -151,6 +157,7 @@ export const useTTSStore = create<TTSStore>((set, get) => ({
   reset: () =>
     set({
       text: '',
+      title: '',
       selectedVoiceId: null,
       parameters: {
         speed: 1.0,

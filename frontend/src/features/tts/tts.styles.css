@@ -240,8 +240,69 @@
   text-transform: capitalize;
 }
 
+.voice-tile__header-right {
+  display: flex;
+  align-items: center;
+  gap: 0.375rem;
+}
+
+.voice-tile__actions {
+  display: flex;
+  gap: 0.125rem;
+  opacity: 0;
+  transition: opacity 0.15s ease;
+}
+
+.voice-tile:hover .voice-tile__actions,
+.voice-tile:focus-within .voice-tile__actions,
+.voice-tile--selected .voice-tile__actions {
+  opacity: 1;
+}
+
+.voice-tile__action-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-secondary);
+  cursor: pointer;
+  transition: background 0.15s ease, color 0.15s ease;
+}
+
+.voice-tile__action-btn:hover {
+  background: var(--background);
+  color: var(--primary);
+}
+
+.voice-tile__action-btn--danger:hover {
+  color: var(--danger, #dc2626);
+}
+
 .voice-tile__content {
   flex: 1;
+  min-width: 0;
+}
+
+.voice-tile__description {
+  margin: 0.25rem 0 0;
+  font-size: 0.8rem;
+  color: var(--text-secondary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+}
+
+.voice-delete-modal__text {
+  margin: 0 0 1.25rem;
+  color: var(--text);
+  line-height: 1.5;
 }
 
 .voice-tile__name {
@@ -323,13 +384,33 @@
 }
 
 .parameters-card__slider {
+  --slider-accent: var(--primary, #6366f1);
+  --slider-track: var(--border, #334155);
+  --fill: 50%;
   width: 100%;
-  height: 6px;
-  border-radius: 3px;
-  background: var(--border);
+  height: 20px;
+  margin: 0;
+  padding: 0;
+  background: transparent;
+  border: none;
   outline: none;
+  cursor: pointer;
   -webkit-appearance: none;
   appearance: none;
+  touch-action: none;
+}
+
+/* Track (WebKit/Blink) — filled portion up to the thumb */
+.parameters-card__slider::-webkit-slider-runnable-track {
+  height: 6px;
+  border-radius: 3px;
+  background: linear-gradient(
+    to right,
+    var(--slider-accent) 0%,
+    var(--slider-accent) var(--fill),
+    var(--slider-track) var(--fill),
+    var(--slider-track) 100%
+  );
 }
 
 .parameters-card__slider::-webkit-slider-thumb {
@@ -337,31 +418,63 @@
   appearance: none;
   width: 18px;
   height: 18px;
+  margin-top: -6px; /* center on 6px track */
   border-radius: 50%;
-  background: var(--primary);
-  cursor: pointer;
-  transition: all 0.2s ease;
+  background: #fff;
+  border: 3px solid var(--slider-accent);
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.4);
+  cursor: grab;
+  transition: transform 0.15s ease, box-shadow 0.15s ease;
 }
 
-.parameters-card__slider::-webkit-slider-thumb:hover {
+.parameters-card__slider:hover::-webkit-slider-thumb,
+.parameters-card__slider:focus-visible::-webkit-slider-thumb {
+  transform: scale(1.15);
+  box-shadow: 0 0 0 6px rgba(99, 102, 241, 0.25);
+}
+
+.parameters-card__slider:active::-webkit-slider-thumb {
+  cursor: grabbing;
   transform: scale(1.2);
+}
+
+/* Track (Firefox) */
+.parameters-card__slider::-moz-range-track {
+  height: 6px;
+  border-radius: 3px;
+  background: var(--slider-track);
+}
+
+.parameters-card__slider::-moz-range-progress {
+  height: 6px;
+  border-radius: 3px;
+  background: var(--slider-accent);
 }
 
 .parameters-card__slider::-moz-range-thumb {
-  width: 18px;
-  height: 18px;
+  width: 12px;
+  height: 12px;
   border-radius: 50%;
-  background: var(--primary);
-  cursor: pointer;
-  border: none;
-  transition: all 0.2s ease;
+  background: #fff;
+  border: 3px solid var(--slider-accent);
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.4);
+  cursor: grab;
+  transition: transform 0.15s ease, box-shadow 0.15s ease;
 }
 
-.parameters-card__slider::-moz-range-thumb:hover {
-  transform: scale(1.2);
+.parameters-card__slider:hover::-moz-range-thumb,
+.parameters-card__slider:focus-visible::-moz-range-thumb {
+  transform: scale(1.15);
+  box-shadow: 0 0 0 6px rgba(99, 102, 241, 0.25);
+}
+
+.parameters-card__slider-mid {
+  position: absolute;
+  transform: translateX(-50%);
 }
 
 .parameters-card__slider-labels {
+  position: relative;
   display: flex;
   justify-content: space-between;
   font-size: 0.75rem;

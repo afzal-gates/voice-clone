@@ -80,6 +80,22 @@ class Settings:
         self.QWEN_TTS_MODEL: str = os.getenv("QWEN_TTS_MODEL", "Qwen/Qwen3-TTS-12Hz-1.7B-Base")
         self.MMS_TTS_MODEL: str = os.getenv("MMS_TTS_MODEL", "facebook/mms-tts-ben")
         self.INDICF5_MODEL: str = os.getenv("INDICF5_MODEL", "ai4bharat/IndicF5")
+        # HF repo ID or local directory of the BanglaBox kit (Chatterbox + Bangla LoRA)
+        self.BANGLABOX_MODEL: str = os.getenv("BANGLABOX_MODEL", "Banglabox/chatterbox-bangla-tts")
+        # Optional fine-tuned text-embedding rows for weak graphemes (ঢ ঘ ঝ ...),
+        # produced by tools/banglabox_finetune/train_rows.py. Ignored if missing.
+        self.BANGLABOX_GRAPHEME_ROWS: str = os.getenv(
+            "BANGLABOX_GRAPHEME_ROWS", "models/banglabox_ft/grapheme_rows.pt"
+        )
+        # Takes generated per sentence; the one a Bangla ASR (wav2vec2 CTC)
+        # rates closest to the text is kept. 1 disables re-ranking.
+        self.BANGLABOX_BEST_OF: int = int(os.getenv("BANGLABOX_BEST_OF", "3"))
+        # More takes for sentences containing hard letters (ঘ ঢ ঢ়).
+        self.BANGLABOX_BEST_OF_HARD: int = int(os.getenv("BANGLABOX_BEST_OF_HARD", "5"))
+        # Optional retrained LoRA B matrices (tools/banglabox_finetune/train_lora.py).
+        self.BANGLABOX_LORA_PATCH: str = os.getenv(
+            "BANGLABOX_LORA_PATCH", "models/banglabox_ft/lora_patch.pt"
+        )
 
         # --- Music Generation ---
         self.MUSICGEN_MODEL: str = os.getenv("MUSICGEN_MODEL", "facebook/musicgen-small")
@@ -104,6 +120,9 @@ class Settings:
         # --- External tools ---
         self.FFMPEG_PATH: str = os.getenv("FFMPEG_PATH", "ffmpeg")
         self.FFPROBE_PATH: str = os.getenv("FFPROBE_PATH", "ffprobe")
+        ffmpeg_dir = Path(self.FFMPEG_PATH).expanduser().parent
+        if ffmpeg_dir.is_dir():
+            os.environ["PATH"] = f"{ffmpeg_dir}{os.pathsep}{os.environ.get('PATH', '')}"
 
         # --- Limits ---
         self.MAX_FILE_SIZE_MB: int = int(os.getenv("MAX_FILE_SIZE_MB", "500"))

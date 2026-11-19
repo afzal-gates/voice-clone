@@ -9,6 +9,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import shutil
 import subprocess
 from pathlib import Path
 
@@ -143,35 +144,40 @@ class AudioExtractor:
         if not file_path.exists():
             raise FileNotFoundError(f"Media file not found: {file_path}")
 
-        cmd = [
-            settings.FFPROBE_PATH,
-            "-v", "quiet",
-            "-print_format", "json",
-            "-show_format",
-            "-show_streams",
-            str(file_path),
-        ]
+        ffprobe_path = settings.FFPROBE_PATH
+        if Path(ffprobe_path).exists() or shutil.which(ffprobe_path):
+            cmd = [
+                ffprobe_path,
+                "-v", "quiet",
+                "-print_format", "json",
+                "-show_format",
+                "-show_streams",
+                str(file_path),
+            ]
 
-        logger.debug("Probing media: %s", file_path.name)
+            logger.debug("Probing media with FFprobe: %s", file_path.name)
 
-        result = await asyncio.to_thread(
-            subprocess.run, cmd, capture_output=True,
-        )
-
-        if result.returncode != 0:
-            stderr_text = result.stderr.decode(errors="replace").strip()
-            logger.error("FFprobe failed (rc=%d): %s", result.returncode, stderr_text)
-            raise RuntimeError(
-                f"FFprobe failed with exit code {result.returncode}: {stderr_text}"
+            result = await asyncio.to_thread(
+                subprocess.run, cmd, capture_output=True,
             )
 
-        try:
-            probe_data = json.loads(result.stdout.decode())
-        except json.JSONDecodeError as exc:
-            logger.error("Failed to parse FFprobe JSON output: %s", exc)
-            raise RuntimeError(f"FFprobe returned invalid JSON: {exc}") from exc
+            if result.returncode != 0:
+                stderr_text = result.stderr.decode(errors="replace").strip()
+                logger.error("FFprobe failed (rc=%d): %s", result.returncode, stderr_text)
+                raise RuntimeError(
+                    f"FFprobe failed with exit code {result.returncode}: {stderr_text}"
+                )
 
-        return self._parse_probe_data(probe_data)
+            try:
+                probe_data = json.loads(result.stdout.decode())
+            except json.JSONDecodeError as exc:
+                logger.error("Failed to parse FFprobe JSON output: %s", exc)
+                raise RuntimeError(f"FFprobe returned invalid JSON: {exc}") from exc
+
+            return self._parse_probe_data(probe_data)
+
+        logger.warning("FFprobe not found at %s; probing media with PyAV", ffprobe_path)
+        return await asyncio.to_thread(self._probe_with_av, file_path)
 
     # ------------------------------------------------------------------
     # Format conversion
@@ -280,3 +286,38 @@ class AudioExtractor:
             "has_video": has_video,
             "has_audio": has_audio,
         }
+
+    @staticmethod
+    def _probe_with_av(file_path: Path) -> dict:
+        """Inspect media metadata with PyAV when FFprobe is unavailable."""
+        import av  # noqa: WPS433
+
+        with av.open(str(file_path)) as container:
+            has_video = False
+            has_audio = False
+            audio_codec = ""
+            audio_sample_rate = 0
+            audio_channels = 0
+
+            for stream in container.streams:
+                if stream.type == "video":
+                    has_video = True
+                elif stream.type == "audio":
+                    has_audio = True
+                    if not audio_codec:
+                        audio_codec = stream.codec_context.name or ""
+                        audio_sample_rate = stream.codec_context.sample_rate or 0
+                        audio_channels = stream.codec_context.channels or 0
+
+            duration = 0.0
+            if container.duration is not None:
+                duration = float(container.duration / av.time_base)
+
+            return {
+                "duration": duration,
+                "codec": audio_codec,
+                "sample_rate": int(audio_sample_rate),
+                "channels": int(audio_channels),
+                "has_video": has_video,
+                "has_audio": has_audio,
+            }

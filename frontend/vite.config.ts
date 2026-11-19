@@ -15,12 +15,12 @@ export default defineConfig(({ mode }) => {
       proxy: {
         // Proxy API calls to FastAPI backend
         '/api': {
-          target: 'http://localhost:8000',
+          target: 'http://localhost:8100',
           changeOrigin: true,
         },
         // Proxy WebSocket connections
         '/ws': {
-          target: 'ws://localhost:8000',
+          target: 'ws://localhost:8100',
           ws: true,
         },
       },

@@ -7,6 +7,16 @@ Or with uvicorn directly:
     uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload
 """
 
+import os
+import sys
+
+# Windows consoles default to cp1252; third-party libs print Indic text.
+os.environ.setdefault("PYTHONUTF8", "1")
+os.environ.setdefault("PYTHONIOENCODING", "utf-8")
+for _s in (sys.stdout, sys.stderr):
+    if hasattr(_s, "reconfigure"):
+        _s.reconfigure(encoding="utf-8", errors="replace")
+
 import uvicorn
 
 from app.config import settings

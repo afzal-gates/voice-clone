@@ -82,6 +82,14 @@ MODELS = {
         "repo": "charactr/vocos-mel-24khz",
         "gated": False,
     },
+    "banglabox": {
+        "label": "BanglaBox (Bangla voice cloning, fine-tuned Chatterbox)",
+        "type": "hf_snapshot",
+        "repo": "Banglabox/chatterbox-bangla-tts",
+        # Training code is not needed for inference.
+        "ignore_patterns": ["training/*", "training/**"],
+        "gated": False,
+    },
     "demucs": {
         "label": "Demucs htdemucs (vocal separation)",
         "type": "demucs",
@@ -100,16 +108,21 @@ def setup_env(models_dir: Path) -> None:
     torch_home = str(models_dir / "torch")
     os.environ["HF_HOME"] = hf_home
     os.environ["TORCH_HOME"] = torch_home
-    # Do NOT set HF_HUB_OFFLINE — we need network for downloading
-    os.environ.pop("HF_HUB_OFFLINE", None)
+    # Force online mode for this downloader even if .env enables offline app mode.
+    os.environ["HF_HUB_OFFLINE"] = "0"
+    os.environ["TRANSFORMERS_OFFLINE"] = "0"
+    os.environ["HF_DATASETS_OFFLINE"] = "0"
+    os.environ["HF_HUB_DISABLE_SYMLINKS"] = "1"
     (models_dir / "huggingface").mkdir(parents=True, exist_ok=True)
     (models_dir / "torch").mkdir(parents=True, exist_ok=True)
 
 
-def download_hf_snapshot(repo_id: str, token: str | None) -> str:
+def download_hf_snapshot(
+    repo_id: str, token: str | None, ignore_patterns: list[str] | None = None,
+) -> str:
     """Download a full HF repo snapshot. Returns the cached path."""
     from huggingface_hub import snapshot_download
-    path = snapshot_download(repo_id, token=token)
+    path = snapshot_download(repo_id, token=token, ignore_patterns=ignore_patterns)
     return path
 
 
@@ -149,7 +162,7 @@ def download_model(key: str, spec: dict, token: str | None) -> bool:
         model_type = spec["type"]
 
         if model_type == "hf_snapshot":
-            path = download_hf_snapshot(spec["repo"], token)
+            path = download_hf_snapshot(spec["repo"], token, spec.get("ignore_patterns"))
             print(f"  Cached at: {path}")
 
         elif model_type == "hf_snapshot_multi":

@@ -4,17 +4,21 @@
  * Text input area for TTS generation
  */
 
-import { Textarea, Button, Card } from '@/components/ui';
+import { Input, Textarea, Button, Card } from '@/components/ui';
 
 interface TextInputCardProps {
   value: string;
   onChange: (value: string) => void;
+  title?: string;
+  onTitleChange?: (title: string) => void;
   maxLength?: number;
 }
 
 export const TextInputCard: React.FC<TextInputCardProps> = ({
   value,
   onChange,
+  title = '',
+  onTitleChange,
   maxLength = 5000,
 }) => {
   const handleClear = () => {
@@ -43,6 +47,17 @@ export const TextInputCard: React.FC<TextInputCardProps> = ({
           )}
         </div>
       </div>
+
+      {onTitleChange && (
+        <Input
+          type="text"
+          value={title}
+          onChange={(e) => onTitleChange(e.target.value)}
+          placeholder="Title (optional) - shown in job history"
+          maxLength={100}
+          className="text-input-card__title"
+        />
+      )}
 
       <Textarea
         value={value}

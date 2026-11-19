@@ -31,3 +31,26 @@ nul
 
 # Claude Code
 #.claude/
+
+# Local secrets / settings (copy .env.example)
+.env
+
+# Runtime logs
+*.out.log
+*.err.log
+
+# Downloaded model weights (fetched by scripts/download_models.py / HF hub)
+models/*
+!models/banglabox_ft/
+models/banglabox_ft/*
+!models/banglabox_ft/grapheme_rows.pt
+
+# BanglaBox fine-tune experiments: corpus shards, caches, eval audio, outputs
+tools/banglabox_finetune/data/
+tools/banglabox_finetune/eval/
+tools/banglabox_finetune/upstream/
+tools/banglabox_finetune/*.pt
+tools/banglabox_finetune/*.log
+
+# Local ffmpeg binary
+tools/ffmpeg/

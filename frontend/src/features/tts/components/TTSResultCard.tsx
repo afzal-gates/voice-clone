@@ -104,6 +104,28 @@ export const TTSResultCard: React.FC<TTSResultCardProps> = ({ result, onReset })
         </div>
 
         <div className="tts-result-card__info">
+          {(result.title || result.metadata?.title) && (
+            <div className="tts-result-card__info-item">
+              <span className="tts-result-card__info-label">Title:</span>
+              <span className="tts-result-card__info-value">
+                {result.title || result.metadata?.title}
+              </span>
+            </div>
+          )}
+          {result.metadata?.tts_model_name && (
+            <div className="tts-result-card__info-item">
+              <span className="tts-result-card__info-label">Model:</span>
+              <span className="tts-result-card__info-value">{result.metadata.tts_model_name}</span>
+            </div>
+          )}
+          {result.metadata?.reference_voice_name && (
+            <div className="tts-result-card__info-item">
+              <span className="tts-result-card__info-label">Reference voice:</span>
+              <span className="tts-result-card__info-value">
+                {result.metadata.reference_voice_name}
+              </span>
+            </div>
+          )}
           <div className="tts-result-card__info-item">
             <span className="tts-result-card__info-label">Job ID:</span>
             <span className="tts-result-card__info-value">{result.job_id}</span>

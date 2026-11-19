@@ -75,6 +75,18 @@ export const ResultsCard: React.FC<ResultsCardProps> = ({ job, onStartNew }) => 
               <span className="results-card__info-label">Original File</span>
               <span className="results-card__info-value">{job.input_filename}</span>
             </div>
+            {job.metadata?.tts_model_name && (
+              <div className="results-card__info-item">
+                <span className="results-card__info-label">TTS Model</span>
+                <span className="results-card__info-value">{job.metadata.tts_model_name}</span>
+              </div>
+            )}
+            {job.metadata?.reference_voice_name && (
+              <div className="results-card__info-item">
+                <span className="results-card__info-label">Reference Voice</span>
+                <span className="results-card__info-value">{job.metadata.reference_voice_name}</span>
+              </div>
+            )}
             <div className="results-card__info-item">
               <span className="results-card__info-label">Speakers Processed</span>
               <span className="results-card__info-value">{job.speakers.length}</span>

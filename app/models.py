@@ -20,6 +20,14 @@ class JobStatus(str, Enum):
 
     PENDING = "pending"
     PROCESSING = "processing"
+    EXTRACTING_AUDIO = "extracting_audio"
+    SEPARATING = "separating"
+    DIARIZING = "diarizing"
+    TRANSCRIBING = "transcribing"
+    AWAITING_VOICE_ASSIGNMENT = "awaiting_voice_assignment"
+    GENERATING_SPEECH = "generating_speech"
+    ALIGNING = "aligning"
+    MERGING = "merging"
     COMPLETED = "completed"
     FAILED = "failed"
 
@@ -137,10 +145,13 @@ class VoiceProfile(BaseModel):
         audio_filename: Optional path to the audio file.
     """
 
-    voice_id: str = ""
+    voice_id: str = Field(default_factory=lambda: uuid.uuid4().hex[:12])
     name: str
     description: str = ""
     audio_filename: Optional[str] = None
+    created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
+    sample_rate: Optional[int] = None
+    duration: Optional[float] = None
 
 
 class JobInfo(BaseModel):
@@ -349,6 +360,7 @@ class JobDetailResponse(BaseModel):
     created_at: datetime
     updated_at: datetime
     output_file: Optional[str]
+    metadata: Optional[dict] = None
 
 
 class MusicResponse(BaseModel):

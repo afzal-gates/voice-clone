@@ -13,6 +13,7 @@ export interface TTSRequest {
   speed?: number; // 0.5-2.0
   pitch?: number; // 0.5-2.0
   ref_text?: string; // For IndicF5
+  title?: string;
 }
 
 export interface TTSResponse {
@@ -20,6 +21,14 @@ export interface TTSResponse {
   status: 'pending' | 'processing' | 'completed' | 'failed';
   output_file?: string;
   error?: string;
+  title?: string | null;
+  metadata?: {
+    title?: string | null;
+    tts_model?: string;
+    tts_model_name?: string;
+    reference_voice_name?: string | null;
+    reference_voice_id?: string | null;
+  } | null;
 }
 
 export interface TTSModel {
@@ -33,6 +42,7 @@ export interface TTSModel {
 export interface VoiceProfile {
   id: string;
   name: string;
+  description?: string;
   duration?: number;
   category: 'realistic' | 'character' | 'custom';
   audioUrl?: string;
@@ -53,6 +63,12 @@ export interface TTSParameters {
   pitch: number;
   refText?: string;
   referenceAudio?: File;
+}
+
+export interface VoiceUpdate {
+  name?: string;
+  description?: string;
+  audioFile?: File | null;
 }
 
 export type VoiceCategory = 'all' | 'realistic' | 'character' | 'custom';

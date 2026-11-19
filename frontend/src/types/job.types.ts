@@ -40,6 +40,7 @@ export interface JobDetailResponse {
   error?: string;
   created_at: string;
   output_file?: string;
+  metadata?: Record<string, any> | null;
 }
 
 export interface JobResponse {

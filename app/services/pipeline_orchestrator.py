@@ -350,6 +350,7 @@ class PipelineOrchestrator:
         language: str | None = None,
         tts_model: str | None = None,
         ref_text: str | None = None,
+        style: str | None = None,
     ) -> Path:
         """Run a simple text-to-speech synthesis without the full pipeline.
 
@@ -365,6 +366,7 @@ class PipelineOrchestrator:
                             "mms-tts-ben", "indicf5").
             ref_text:       Transcript of the reference audio (for IndicF5).
                             ``None`` defaults to Qwen3-TTS.
+            style:          Narrative style id (``None`` = neutral).
 
         Returns:
             Path to the generated audio file.
@@ -398,6 +400,7 @@ class PipelineOrchestrator:
                 language=language,
                 tts_model=model,
                 ref_text=ref_text,
+                style=style,
             )
 
             # Export to MP3 as well.

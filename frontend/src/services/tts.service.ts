@@ -5,7 +5,7 @@
  */
 
 import { apiFetch, apiGet, apiPost, apiDelete } from './api.service';
-import type { TTSRequest, TTSResponse, TTSModel, VoiceProfile, VoiceUpdate } from '@/types/tts.types';
+import type { TTSRequest, TTSResponse, TTSModel, TTSStyle, VoiceProfile, VoiceUpdate } from '@/types/tts.types';
 
 /**
  * Generate speech from text
@@ -39,6 +39,10 @@ export const generateSpeech = async (request: TTSRequest): Promise<TTSResponse> 
     formData.append('title', request.title);
   }
 
+  if (request.style) {
+    formData.append('style', request.style);
+  }
+
   if (request.ref_text) {
     formData.append('ref_text', request.ref_text);
   }
@@ -62,6 +66,13 @@ export const getTTSStatus = async (jobId: string): Promise<TTSResponse> => {
  */
 export const getModels = async (): Promise<TTSModel[]> => {
   return apiGet<TTSModel[]>('/api/tts-models');
+};
+
+/**
+ * Get available narrative styles
+ */
+export const getStyles = async (): Promise<TTSStyle[]> => {
+  return apiGet<TTSStyle[]>('/api/tts-styles');
 };
 
 /**

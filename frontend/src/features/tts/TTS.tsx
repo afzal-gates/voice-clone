@@ -10,6 +10,7 @@ import { Button, ProgressBar } from '@/components/ui';
 import {
   TextInputCard,
   ModelSelector,
+  StyleSelector,
   VoiceSelector,
   ParametersCard,
   TTSResultCard,
@@ -24,6 +25,8 @@ export const TTS: React.FC = () => {
     selectedModel,
     selectedVoiceId,
     models,
+    styles,
+    selectedStyle,
     parameters,
     isGenerating,
     progress,
@@ -33,11 +36,13 @@ export const TTS: React.FC = () => {
     setTitle,
     setModel,
     setVoice,
+    setStyle,
     setSpeed,
     setPitch,
     setRefText,
     setReferenceAudio,
     loadModels,
+    loadStyles,
     generate,
     reset,
   } = useTTSStore();
@@ -47,7 +52,8 @@ export const TTS: React.FC = () => {
   // Load models on mount
   useEffect(() => {
     loadModels();
-  }, [loadModels]);
+    loadStyles();
+  }, [loadModels, loadStyles]);
 
   // Show error toast
   useEffect(() => {
@@ -97,6 +103,19 @@ export const TTS: React.FC = () => {
         <section className="tts-feature__section">
           <VoiceSelector selectedVoiceId={selectedVoiceId} onSelectVoice={setVoice} />
         </section>
+
+        {/* Narrative Style */}
+        {styles.length > 0 && (
+          <section className="tts-feature__section">
+            <StyleSelector
+              styles={styles}
+              selectedStyle={selectedStyle}
+              onChange={setStyle}
+              modelId={selectedModel}
+              disabled={isGenerating}
+            />
+          </section>
+        )}
 
         {/* Parameters */}
         <section className="tts-feature__section">

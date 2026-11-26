@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import re
 import subprocess
 from pathlib import Path
 from typing import Optional
@@ -49,6 +50,61 @@ MODEL_QWEN = "qwen3-tts"
 MODEL_MMS = "mms-tts-ben"
 MODEL_INDICF5 = "indicf5"
 MODEL_BANGLABOX = "banglabox"
+
+# Autoregressive TTS skips words or stops early on long input, so Qwen3-TTS
+# and MMS get the script sentence by sentence (short sentences packed up to
+# _PACK_CHARS) and the pieces are joined with a short pause.
+_SENTENCE_END = re.compile(r"(?<=[।॥?!.])\s+|\n+")
+_PACK_CHARS = 200
+_SENTENCE_PAUSE_S = 0.25
+
+
+def _sentence_chunks(text: str, limit: int = _PACK_CHARS) -> list[str]:
+    """Split *text* into chunks of whole sentences; long sentences are split
+    at commas, then spaces. Every non-space character is kept, in order."""
+
+    def split_long(s: str) -> list[str]:
+        if len(s) <= limit:
+            return [s]
+        for seps in (",;:،", " "):
+            cuts = [i for i, ch in enumerate(s) if ch in seps and 0 < i < len(s) - 1]
+            if cuts:
+                cut = min(cuts, key=lambda i: abs(i - len(s) / 2))
+                return split_long(s[: cut + 1].strip()) + split_long(s[cut + 1 :].strip())
+        return [s]
+
+    chunks: list[str] = []
+    current = ""
+    for sentence in (s.strip() for s in _SENTENCE_END.split(text)):
+        if not sentence or not re.search(r"\w", sentence):
+            if sentence and current:
+                current += sentence
+            continue
+        for piece in split_long(sentence):
+            if current and len(current) + 1 + len(piece) > limit:
+                chunks.append(current)
+                current = piece
+            else:
+                current = f"{current} {piece}".strip()
+    if current:
+        chunks.append(current)
+    return chunks or [text.strip()]
+
+
+def _synthesize_chunked(fn, text: str, *args) -> tuple[np.ndarray, int]:
+    """Run ``fn(chunk, *args) -> (wav, sr)`` per sentence chunk and join."""
+    chunks = _sentence_chunks(text)
+    if len(chunks) == 1:
+        return fn(chunks[0], *args)
+    logger.info("Synthesizing %d chars in %d chunk(s)", len(text), len(chunks))
+    parts: list[np.ndarray] = []
+    sr = 0
+    for i, chunk in enumerate(chunks):
+        wav, sr = fn(chunk, *args)
+        if i:
+            parts.append(np.zeros(int(sr * _SENTENCE_PAUSE_S), dtype=np.float32))
+        parts.append(np.asarray(wav, dtype=np.float32).squeeze())
+    return np.concatenate(parts), sr
 AVAILABLE_MODELS = [MODEL_QWEN, MODEL_MMS, MODEL_INDICF5, MODEL_BANGLABOX]
 
 
@@ -354,6 +410,7 @@ class TTSEngine:
         ref_audio_path: Optional[str] = None,
         ref_text: Optional[str] = None,
         language: Optional[str] = None,
+        gen_kwargs: Optional[dict] = None,
     ) -> tuple[np.ndarray, int]:
         """Synchronous TTS inference via Qwen3TTSModel."""
         self._ensure_qwen_model()
@@ -377,6 +434,8 @@ class TTSEngine:
             clone_kwargs["x_vector_only_mode"] = False
         else:
             clone_kwargs["x_vector_only_mode"] = True
+        if gen_kwargs:
+            clone_kwargs.update(gen_kwargs)
 
         wavs, sr = self._qwen_model.generate_voice_clone(**clone_kwargs)
 
@@ -390,7 +449,11 @@ class TTSEngine:
     # Core synthesis — MMS-TTS Bengali (synchronous, run on thread)
     # ------------------------------------------------------------------
 
-    def _synthesize_mms(self, text: str) -> tuple[np.ndarray, int]:
+    _MMS_STYLE_ATTRS = ("speaking_rate", "noise_scale", "noise_scale_duration")
+
+    def _synthesize_mms(
+        self, text: str, overrides: Optional[dict] = None
+    ) -> tuple[np.ndarray, int]:
         """Synchronous TTS inference via Meta MMS-TTS Bengali (VitsModel)."""
         self._ensure_mms_model()
 
@@ -398,8 +461,20 @@ class TTSEngine:
 
         inputs = self._mms_tokenizer(text, return_tensors="pt").to(self._device)
 
-        with torch.no_grad():
-            output = self._mms_model(**inputs)
+        # Native VITS controls (duration model / noise), restored afterwards.
+        saved = {
+            k: getattr(self._mms_model, k)
+            for k in self._MMS_STYLE_ATTRS
+            if overrides and k in overrides and hasattr(self._mms_model, k)
+        }
+        for k in saved:
+            setattr(self._mms_model, k, overrides[k])
+        try:
+            with torch.no_grad():
+                output = self._mms_model(**inputs)
+        finally:
+            for k, v in saved.items():
+                setattr(self._mms_model, k, v)
 
         audio = output.waveform[0].cpu().float().numpy()
         sr = self._mms_model.config.sampling_rate  # 16000
@@ -568,13 +643,15 @@ class TTSEngine:
         self,
         text: str,
         ref_audio_path: Optional[str] = None,
+        gen_overrides: Optional[dict] = None,
+        sentence_pause_s: Optional[float] = None,
     ) -> tuple[np.ndarray, int]:
         """Synchronous TTS inference via BanglaBox (Bangla Chatterbox + LoRA)."""
         if self._banglabox is None:
             from app.pipeline.banglabox_engine import BanglaBoxEngine  # noqa: WPS433
 
             self._banglabox = BanglaBoxEngine()
-        return self._banglabox.synthesize(text, ref_audio_path)
+        return self._banglabox.synthesize(text, ref_audio_path, gen_overrides, sentence_pause_s)
 
     # ------------------------------------------------------------------
     # Language detection
@@ -632,6 +709,46 @@ class TTSEngine:
     # ------------------------------------------------------------------
 
     @staticmethod
+    def _rubberband(audio: np.ndarray, sr: int, speed: float, pitch: float) -> Optional[np.ndarray]:
+        """Formant-preserving tempo / pitch change via FFmpeg's Rubber Band filter.
+
+        Much cleaner on speech than librosa's phase vocoder, which smears
+        transients into a hollow, echoey "room" sound. Returns ``None`` when
+        FFmpeg or its rubberband filter is unavailable.
+        """
+        exe = globals().get("_ffmpeg_exe")
+        if not exe:
+            return None
+        flt = (
+            f"rubberband=tempo={speed:.4f}:pitch={pitch:.4f}"
+            ":transients=crisp:window=short:formant=preserved:pitchq=quality"
+        )
+        try:
+            proc = subprocess.run(
+                [exe, "-hide_banner", "-loglevel", "error",
+                 "-f", "f32le", "-ar", str(sr), "-ac", "1", "-i", "pipe:0",
+                 "-af", flt, "-f", "f32le", "-ar", str(sr), "-ac", "1", "pipe:1"],
+                input=np.ascontiguousarray(audio, dtype=np.float32).tobytes(),
+                capture_output=True,
+                check=True,
+            )
+        except Exception as exc:  # missing filter, bad build, ...
+            logger.warning("Rubber Band stretch unavailable, using librosa: %s", exc)
+            return None
+        out = np.frombuffer(proc.stdout, dtype=np.float32)
+        return out.copy() if out.size else None
+
+    def _apply_speed_pitch(self, audio: np.ndarray, sr: int, speed: float, pitch: float) -> np.ndarray:
+        """Apply speed and pitch ratios (1.0 = unchanged) in one pass."""
+        if abs(speed - 1.0) <= 0.01 and abs(pitch - 1.0) <= 0.01:
+            return audio
+        out = self._rubberband(audio, sr, speed, pitch)
+        if out is not None:
+            return out
+        audio = self._apply_speed(audio, speed)
+        return self._apply_pitch(audio, pitch, sr)
+
+    @staticmethod
     def _apply_speed(audio: np.ndarray, speed: float) -> np.ndarray:
         """Time-stretch *audio* to match the requested *speed* multiplier."""
         if abs(speed - 1.0) <= 0.01:
@@ -662,6 +779,7 @@ class TTSEngine:
         language: Optional[str] = None,
         tts_model: str = MODEL_QWEN,
         ref_text: Optional[str] = None,
+        style: Optional[str] = None,
     ) -> Path:
         """Generate speech from text using the selected model.
 
@@ -676,12 +794,20 @@ class TTSEngine:
                        ``"indicf5"`` or ``"banglabox"``.
             ref_text: Transcript of the reference audio (used by IndicF5
                       and optionally by Qwen3-TTS).
+            style: Narrative style id (see :mod:`app.pipeline.tts_styles`),
+                   e.g. ``"storyteller"`` or ``"news"``. ``None`` = neutral.
 
         Returns:
             *output_path* after the file has been written.
         """
+        from app.pipeline.tts_styles import get_style  # noqa: WPS433
+
         speed = max(0.5, min(2.0, speed))
         pitch = max(0.5, min(2.0, pitch))
+        # Styles only change the model's own generation settings; the audio
+        # itself is never post-processed for a style.
+        narrative = get_style(style)
+        logger.info("TTS style=%s", narrative.id)
 
         ref_path_str: Optional[str] = None
         if reference_audio is not None and reference_audio.exists():
@@ -689,7 +815,9 @@ class TTSEngine:
 
         if tts_model == MODEL_MMS:
             # MMS-TTS Bengali — no voice cloning support
-            audio, sr = await asyncio.to_thread(self._synthesize_mms, text)
+            audio, sr = await asyncio.to_thread(
+                _synthesize_chunked, self._synthesize_mms, text, narrative.mms or None
+            )
         elif tts_model == MODEL_INDICF5:
             # IndicF5 — Indian languages with voice cloning
             if ref_path_str:
@@ -700,21 +828,23 @@ class TTSEngine:
         elif tts_model == MODEL_BANGLABOX:
             # BanglaBox — Bangla zero-shot voice cloning (no transcript needed)
             audio, sr = await asyncio.to_thread(
-                self._synthesize_banglabox, text, ref_path_str
+                self._synthesize_banglabox, text, ref_path_str,
+                narrative.chatterbox or None, narrative.sentence_pause_s,
             )
         else:
             # Qwen3-TTS — supports voice cloning
             if ref_path_str:
                 logger.info("Using reference audio for cloning: %s", reference_audio.name)
+            # Detect the language once from the whole script so every chunk
+            # uses the same one.
+            lang = language or self._detect_language(text)
             audio, sr = await asyncio.to_thread(
-                self._synthesize_qwen, text, ref_path_str, ref_text, language
+                _synthesize_chunked, self._synthesize_qwen, text, ref_path_str, ref_text, lang,
+                narrative.qwen or None,
             )
 
-        # Post-process speed and pitch
-        if abs(speed - 1.0) > 0.01:
-            audio = await asyncio.to_thread(self._apply_speed, audio, speed)
-        if abs(pitch - 1.0) > 0.01:
-            audio = await asyncio.to_thread(self._apply_pitch, audio, pitch, sr)
+        # User speed / pitch sliders (no-op at 1.0)
+        audio = await asyncio.to_thread(self._apply_speed_pitch, audio, sr, speed, pitch)
 
         # Write output
         output_path.parent.mkdir(parents=True, exist_ok=True)

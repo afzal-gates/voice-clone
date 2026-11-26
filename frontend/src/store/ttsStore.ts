@@ -5,8 +5,8 @@
  */
 
 import { create } from 'zustand';
-import { generateSpeech, pollTTSStatus, getModels } from '@/services/tts.service';
-import type { TTSModel, TTSRequest, TTSResponse, TTSParameters } from '@/types/tts.types';
+import { generateSpeech, pollTTSStatus, getModels, getStyles } from '@/services/tts.service';
+import type { TTSModel, TTSRequest, TTSResponse, TTSParameters, TTSStyle } from '@/types/tts.types';
 
 interface TTSStore {
   // State
@@ -15,6 +15,8 @@ interface TTSStore {
   selectedModel: string | null;
   selectedVoiceId: string | null;
   models: TTSModel[];
+  styles: TTSStyle[];
+  selectedStyle: string;
   parameters: TTSParameters;
   isGenerating: boolean;
   progress: number;
@@ -26,11 +28,13 @@ interface TTSStore {
   setTitle: (title: string) => void;
   setModel: (modelId: string) => void;
   setVoice: (voiceId: string | null) => void;
+  setStyle: (styleId: string) => void;
   setSpeed: (speed: number) => void;
   setPitch: (pitch: number) => void;
   setRefText: (refText: string) => void;
   setReferenceAudio: (file: File | undefined) => void;
   loadModels: () => Promise<void>;
+  loadStyles: () => Promise<void>;
   generate: () => Promise<void>;
   reset: () => void;
 }
@@ -42,6 +46,8 @@ export const useTTSStore = create<TTSStore>((set, get) => ({
   selectedModel: null,
   selectedVoiceId: null,
   models: [],
+  styles: [],
+  selectedStyle: 'neutral',
   parameters: {
     speed: 1.0,
     pitch: 1.0,
@@ -61,6 +67,8 @@ export const useTTSStore = create<TTSStore>((set, get) => ({
   setModel: (modelId) => set({ selectedModel: modelId }),
 
   setVoice: (voiceId) => set({ selectedVoiceId: voiceId }),
+
+  setStyle: (styleId) => set({ selectedStyle: styleId }),
 
   setSpeed: (speed) =>
     set((state) => ({
@@ -98,8 +106,18 @@ export const useTTSStore = create<TTSStore>((set, get) => ({
     }
   },
 
+  loadStyles: async () => {
+    try {
+      const styles = await getStyles();
+      set({ styles });
+    } catch (err) {
+      // Styles are optional; generation still works with the default.
+      console.warn('Failed to load narrative styles', err);
+    }
+  },
+
   generate: async () => {
-    const { text, title, selectedModel, selectedVoiceId, parameters } = get();
+    const { text, title, selectedModel, selectedVoiceId, selectedStyle, parameters } = get();
 
     // Validation
     if (!text.trim()) {
@@ -118,6 +136,7 @@ export const useTTSStore = create<TTSStore>((set, get) => ({
         voice_id: selectedVoiceId || undefined,
         speed: parameters.speed,
         pitch: parameters.pitch,
+        style: selectedStyle !== 'neutral' ? selectedStyle : undefined,
         ref_text: parameters.refText,
         reference_audio: parameters.referenceAudio,
       };

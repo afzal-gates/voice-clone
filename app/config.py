@@ -92,6 +92,18 @@ class Settings:
         self.BANGLABOX_BEST_OF: int = int(os.getenv("BANGLABOX_BEST_OF", "3"))
         # More takes for sentences containing hard letters (ঘ ঢ ঢ়).
         self.BANGLABOX_BEST_OF_HARD: int = int(os.getenv("BANGLABOX_BEST_OF_HARD", "5"))
+        # Lead-in word spoken before each sentence and cut off afterwards, so the
+        # sentence's first consonant is not swallowed. Empty disables it.
+        self.BANGLABOX_LEADIN: str = os.getenv("BANGLABOX_LEADIN", "তো")
+        # Lead-out word spoken after each sentence and cut off, so the last real
+        # word is not utterance-final (final consonants otherwise get an added
+        # vowel: হাত -> "হাতো"). Empty disables it.
+        self.BANGLABOX_LEADOUT: str = os.getenv("BANGLABOX_LEADOUT", "")
+        # Pronunciation lexicon (JSON {"word": "respelling"}), added to the
+        # built-in entries in banglabox_engine. Reloaded when the file changes.
+        self.BANGLABOX_LEXICON: str = os.getenv(
+            "BANGLABOX_LEXICON", "models/banglabox_ft/lexicon.json"
+        )
         # Optional retrained LoRA B matrices (tools/banglabox_finetune/train_lora.py).
         self.BANGLABOX_LORA_PATCH: str = os.getenv(
             "BANGLABOX_LORA_PATCH", "models/banglabox_ft/lora_patch.pt"

@@ -311,6 +311,14 @@ async def list_tts_models() -> list[dict]:
     ]
 
 
+@app.get("/api/tts-styles")
+async def list_tts_styles() -> list[dict]:
+    """Return the available narrative styles for text-to-speech."""
+    from app.pipeline.tts_styles import list_styles
+
+    return list_styles()
+
+
 # -- Upload ----------------------------------------------------------------
 
 
@@ -583,6 +591,7 @@ async def text_to_speech(
     pitch: float = Form(default=1.0),
     ref_text: str | None = Form(default=None),
     title: str | None = Form(default=None),
+    style: str | None = Form(default=None),
 ) -> TTSResponse:
     """Synthesise speech from text with optional voice cloning.
 
@@ -605,6 +614,8 @@ async def text_to_speech(
                          IndicF5, optional for Qwen3-TTS).
         title:           Optional human-readable title for the generation.
                          Shown as the job's "Original File" in the UI.
+        style:           Narrative style id from ``/api/tts-styles``
+                         (e.g. ``storyteller``, ``news``). ``None`` = neutral.
 
     Raises:
         HTTPException: 400 on invalid parameters, 404 if voice_id not found.
@@ -619,6 +630,15 @@ async def text_to_speech(
     if not 0.5 <= pitch <= 2.0:
         raise HTTPException(
             status_code=400, detail="Pitch must be between 0.5 and 2.0."
+        )
+
+    from app.pipeline.tts_styles import STYLES, DEFAULT_STYLE
+
+    resolved_style = (style or DEFAULT_STYLE).strip().lower()
+    if resolved_style not in STYLES:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Invalid style '{style}'. Valid styles: {list(STYLES)}",
         )
 
     clean_title = (title or "").strip()[:100]
@@ -688,17 +708,20 @@ async def text_to_speech(
             "tts_model_name": model_names.get(resolved_model, resolved_model),
             "reference_voice_name": reference_voice_name,
             "reference_voice_id": voice_id,
+            "style": resolved_style,
+            "style_name": STYLES[resolved_style].name,
         },
     )
 
     logger.info(
-        "TTS request: job=%s text_len=%d speed=%.1f pitch=%.1f ref=%s model=%s",
+        "TTS request: job=%s text_len=%d speed=%.1f pitch=%.1f ref=%s model=%s style=%s",
         job.job_id,
         len(text),
         speed,
         pitch,
         ref_path.name if ref_path else "none",
         resolved_model,
+        resolved_style,
     )
 
     # Normalize language: empty string or "auto" means auto-detect
@@ -717,6 +740,7 @@ async def text_to_speech(
             language=tts_language,
             tts_model=resolved_model,
             ref_text=resolved_ref_text,
+            style=resolved_style,
         )
     )
 

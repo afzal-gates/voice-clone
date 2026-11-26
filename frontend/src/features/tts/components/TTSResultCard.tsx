@@ -118,6 +118,12 @@ export const TTSResultCard: React.FC<TTSResultCardProps> = ({ result, onReset })
               <span className="tts-result-card__info-value">{result.metadata.tts_model_name}</span>
             </div>
           )}
+          {result.metadata?.style_name && result.metadata.style !== 'neutral' && (
+            <div className="tts-result-card__info-item">
+              <span className="tts-result-card__info-label">Style:</span>
+              <span className="tts-result-card__info-value">{result.metadata.style_name}</span>
+            </div>
+          )}
           {result.metadata?.reference_voice_name && (
             <div className="tts-result-card__info-item">
               <span className="tts-result-card__info-label">Reference voice:</span>

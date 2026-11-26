@@ -14,6 +14,7 @@ export interface TTSRequest {
   pitch?: number; // 0.5-2.0
   ref_text?: string; // For IndicF5
   title?: string;
+  style?: string; // Narrative style id (see /api/tts-styles)
 }
 
 export interface TTSResponse {
@@ -28,6 +29,8 @@ export interface TTSResponse {
     tts_model_name?: string;
     reference_voice_name?: string | null;
     reference_voice_id?: string | null;
+    style?: string;
+    style_name?: string;
   } | null;
 }
 
@@ -37,6 +40,12 @@ export interface TTSModel {
   languages: string[];
   description?: string;
   requiresReferenceText?: boolean;
+}
+
+export interface TTSStyle {
+  id: string;
+  name: string;
+  description: string;
 }
 
 export interface VoiceProfile {
